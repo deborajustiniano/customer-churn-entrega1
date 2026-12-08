@@ -3,8 +3,14 @@ __pycache__/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
+/.aws/
+*.pem
+*.key
 .DS_Store
 .pytest_cache/
+/Consigna_Proyecto_Integrador_Laboratorio_Mineria_Datos_ISTEA_2026.pdf
 
 # Los datos que no se usan todavía no se suben a Git.
 /data/production/
