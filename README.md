@@ -68,6 +68,15 @@ No comparé los modelos solamente por accuracy, porque el dataset tiene más cli
 
 El modelo elegido fue regresión logística, porque tuvo el ROC-AUC más alto y también obtuvo mejores resultados de recall y F1 que random forest.
 
+La matriz de confusión sobre las 1.409 filas de prueba queda en
+`reports/confusion_matrices.csv`. La clase positiva es `Churn=Yes`.
+
+| Modelo | Verdaderos negativos | Falsos positivos | Falsos negativos | Verdaderos positivos |
+|---|---:|---:|---:|---:|
+| Regresión logística | 952 | 85 | 205 | 167 |
+| Random forest | 960 | 77 | 224 | 148 |
+| Dummy Classifier | 1.037 | 0 | 372 | 0 |
+
 El resultado del `DummyClassifier` muestra por qué no conviene mirar solamente accuracy. Aunque consiguió 73,60 % de accuracy, no detectó ningún cliente que fuera a abandonar el servicio.
 
 El recall también es importante en este caso, porque un falso negativo representa a un cliente que el modelo considera estable, pero que en realidad va a abandonar. Esto puede hacer que la empresa no llegue a realizar una acción de retención a tiempo.
@@ -78,8 +87,11 @@ El recall también es importante en este caso, porque un falso negativo represen
 customer-churn-entrega1/
 ├── data/
 │   └── raw/
+├── docs/
+│   └── RUNBOOK.md
 ├── metadata/
 ├── models/
+├── monitoring/
 ├── reports/
 ├── src/
 │   ├── api/
@@ -93,6 +105,9 @@ customer-churn-entrega1/
 │   ├── conftest.py
 │   └── test_inference.py
 ├── .gitignore
+├── .github/workflows/ci-cd.yml
+├── compose.yaml
+├── compose.prod.yaml
 ├── dvc.yaml
 ├── requirements.txt
 └── README.md
@@ -100,17 +115,17 @@ customer-churn-entrega1/
 
 ## Instalación
 
-Crear y activar el entorno virtual:
+Crear y activar un entorno virtual con Python 3.9:
 
 ```bash
-python3 -m venv .venv
+python3.9 -m venv .venv
 source .venv/bin/activate
 ```
 
 Instalar las dependencias:
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.txt -r requirements-monitoring.txt
 ```
 
 ## Descargar los datos
@@ -125,11 +140,18 @@ dvc pull
 
 ## Ejecutar el proyecto
 
-Para ejecutar todo el flujo:
+Para recuperar el modelo de la entrega, usar `dvc pull`. Las etapas `eda` y
+`drift` pueden reproducirse por separado con `dvc repro eda` y
+`dvc repro drift`. Para ejecutar el flujo completo de experimentación,
+configurar previamente el entorno de MLflow según la sección de DagsHub:
 
 ```bash
 dvc repro
 ```
+
+Si DVC vuelve a ejecutar `train`, se generan nuevos Runs y una nueva versión en
+el registro. Las pruebas, el build y el despliegue usan los artefactos fijados en
+`dvc.lock`.
 
 También se pueden ejecutar las etapas por separado:
 
@@ -186,6 +208,18 @@ servidos, un consumidor puede comparar su SHA-256 con el de la metadata.
 Si `git_dirty` es verdadero, el commit por sí solo no describe todo el código
 ejecutado. El modelo anterior conserva su archivo original. La metadata
 corresponde a una nueva ejecución con registro exitoso.
+
+La versión servida en la entrega final es `customer-churn` **versión 4**
+del Model Registry de DagsHub. Su trazabilidad queda así:
+
+| Evidencia | Valor |
+|---|---|
+| Histórico DVC | `data/raw/customer_churn_historical.csv` |
+| MD5 del histórico | `178571792c566f067e3d16b5fb913026` |
+| Commit de entrenamiento | `2830cd6fce5096db6d1efdfd9eac792320c921a5`, con `git_dirty: false` |
+| Run ganador de MLflow | `33d30f0d982744f7ad9f871203f46c37` |
+| Modelo registrado | `customer-churn` versión `4` |
+| SHA-256 del `joblib` | `f8fb5a1e4a7b138223b680d1a710d9efd622989b5d4be4a12158ae6530929156` |
 
 Cada pipeline incluye una `signature`, inferida con las 19 columnas originales
 del conjunto de prueba y sus predicciones. Describe los nombres y tipos de las
@@ -427,8 +461,8 @@ excluyendo `customerID` y `Churn`. Los reportes muestran resultados agregados.
 
 | Variable con drift | Cambio observado en la simulación | Evidencia de Evidently |
 |---|---|---|
-| `Contract` | Los contratos mensuales subieron de 53,3 % a 77,4 %. | Distancia Jensen-Shannon de 0,181, con umbral de 0,10. |
-| `MonthlyCharges` | El cargo mensual promedio pasó de 68,42 a 82,58. | Distancia Wasserstein normalizada de 0,572, con umbral de 0,10. |
+| `Contract` | Los contratos mensuales subieron de 53,3 % a 77,4 %. | Distancia Jensen-Shannon de 0,180836, con umbral de 0,10. |
+| `MonthlyCharges` | El cargo mensual promedio pasó de 68,42 a 82,58. | Distancia Wasserstein normalizada de 0,571736, con umbral de 0,10. |
 
 Evidently marcó 2 de 19 variables (10,5 %). Su indicador global quedó sin drift
 porque el umbral del conjunto es 50 %. Los cambios en el tipo de contrato y
@@ -442,3 +476,41 @@ Los dos lotes salen del mismo histórico sintético. El incremento de tarifa
 es uniforme y el ejercicio no representa una población ni un período real
 de producción. El drift evidencia un cambio de distribuciones. Para establecer
 si bajó el desempeño hacen falta nuevos datos con resultados de abandono.
+
+## GitHub Actions y GHCR
+
+El workflow **CI/CD Customer Churn** corre con PR hacia `main`, pushes a
+`final-v1` y `main`, tags `v*` y ejecución manual. El job de pruebas instala
+las dependencias en Python 3.9, recupera los artefactos con `dvc pull`,
+ejecuta pytest y construye la imagen si los tests pasan. El acceso S3 de
+DagsHub usa los secretos de GitHub Actions `DVC_ACCESS_KEY_ID` y
+`DVC_SECRET_ACCESS_KEY`, disponibles solo en el paso de descarga.
+
+Cuando se sube un tag `v*`, otro job publica la imagen construida en
+`ghcr.io/deborajustiniano/customer-churn-entrega1` con el tag de versión
+y `sha-<hash corto>`. Usa el `GITHUB_TOKEN` de Actions y verifica que
+ambos tags apunten al mismo digest y que la etiqueta de revisión coincida
+con el commit del workflow.
+
+| Tag Git | Entrega |
+|---|---|
+| `entrega-1` | Proyecto Python con datos versionados y evaluación inicial. |
+| `entrega-2` | MLflow, Model Registry, API, pruebas y contenedores. |
+| `v1.0.0` | Versión final con trazabilidad del modelo servido, CI/CD, GHCR y drift. |
+
+## Deployment Linux y evidencias finales
+
+`compose.prod.yaml` recupera la imagen versionada de GHCR. En un host Linux,
+seleccionar el tag y seguir los pasos de verificación del runbook.
+
+```bash
+export IMAGE_TAG=v1.0.0
+docker compose -f compose.prod.yaml pull
+docker compose -f compose.prod.yaml up -d --wait
+```
+
+El [runbook](docs/RUNBOOK.md) incluye una prueba de predicción, consultas de
+logs, actualización y rollback. Quedan como evidencias externas ejecutar el
+despliegue en un host Linux distinto del equipo de desarrollo y grabar el
+video técnico de 12 a 15 minutos. El video debe mostrar una predicción en
+ese host y su log correlacionado por `request_id`, además de CI/CD, GHCR y drift.
