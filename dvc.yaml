@@ -14,5 +14,7 @@ stages:
       - src/training/train.py
     outs:
       - models/churn_pipeline.joblib
+      - models/churn_pipeline.metadata.json
+      - reports/confusion_matrices.csv
     metrics:
       - reports/model_comparison.csv

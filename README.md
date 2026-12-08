@@ -140,6 +140,16 @@ python -m src.training.train
 
 El análisis exploratorio queda guardado en `reports/eda_summary.txt`, la comparación de los modelos en `reports/model_comparison.csv` y el pipeline seleccionado en `models/churn_pipeline.joblib`.
 
+El entrenamiento también genera `reports/confusion_matrices.csv` con los
+recuentos de cada modelo sobre el mismo conjunto de prueba. Las filas reales
+de cada matriz son `No` y `Yes`, y las columnas predichas siguen ese mismo
+orden. El CSV registra `tn` (verdaderos negativos), `fp` (falsos positivos),
+`fn` (falsos negativos) y `tp` (verdaderos positivos).
+Cada falso negativo representa un cliente que iba a abandonar y que quedaría
+fuera de una acción de retención dirigida a las predicciones positivas. El
+recall permite ver qué proporción de los abandonos se detecta. La selección
+del pipeline sigue ordenándose por ROC-AUC.
+
 ## Uso de DVC
 
 DVC se utilizó para:
@@ -165,6 +175,17 @@ y el pipeline completo como artefacto `pipeline`. El pipeline ganador se registr
 en el Model Registry de DagsHub con el nombre `customer-churn`. Cada entrenamiento
 completo crea tres ejecuciones y una nueva versión del modelo seleccionado.
 El archivo `models/churn_pipeline.joblib` sigue siendo la copia para la futura API.
+
+El entrenamiento guarda `models/churn_pipeline.metadata.json` junto al
+`joblib`. Incluye `model_name` y `model_version` del Registry, `run_id`,
+`git_commit`, `git_dirty`, `dataset_dvc` (ruta, algoritmo y hash),
+`joblib_sha256` y `trained_at_utc` (inicio del entrenamiento en UTC).
+El script coteja el CSV con su puntero DVC antes de entrenar y registra la
+procedencia y la matriz de confusión en cada Run. Para identificar los bytes
+servidos, un consumidor puede comparar su SHA-256 con el de la metadata.
+Si `git_dirty` es verdadero, el commit por sí solo no describe todo el código
+ejecutado. El modelo anterior conserva su archivo original. La metadata
+corresponde a una nueva ejecución con registro exitoso.
 
 Cada pipeline incluye una `signature`, inferida con las 19 columnas originales
 del conjunto de prueba y sus predicciones. Describe los nombres y tipos de las

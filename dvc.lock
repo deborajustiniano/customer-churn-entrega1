@@ -25,13 +25,21 @@ stages:
       size: 982638
     - path: src/training/train.py
       hash: md5
-      md5: f83bcc72f7196416ed9f3c06fa4b0dd5
-      size: 6109
+      md5: 71b7ac0a56e40a8bad5dd0cf86bb2ccd
+      size: 8920
     outs:
     - path: models/churn_pipeline.joblib
       hash: md5
       md5: 6f9b3917dc71150548fd210f1ab6bc62
       size: 9799
+    - path: models/churn_pipeline.metadata.json
+      hash: md5
+      md5: c68cea6f32c045f4ced574b244e837a1
+      size: 482
+    - path: reports/confusion_matrices.csv
+      hash: md5
+      md5: cf2e21b1d80943bab79ebf93973f8794
+      size: 119
     - path: reports/model_comparison.csv
       hash: md5
       md5: 6fbd462d3d81f539dbf421407024a4b0
