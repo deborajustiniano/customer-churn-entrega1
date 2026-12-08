@@ -387,3 +387,58 @@ docker compose down
 
 Este comando se ejecuta desde este proyecto, sin opciones para borrar imágenes
 ni volúmenes. No afecta los contenedores de otros proyectos Compose.
+
+## Monitoreo de Data Drift
+
+`/health` y los logs ayudan a ver si el servicio responde, qué errores devuelve y
+cuánto tarda. El monitoreo del modelo compara los datos que entran con una
+referencia para ver si sus distribuciones cambiaron.
+
+Para generar el reporte con Python 3.9, desde el entorno virtual del proyecto:
+
+```bash
+pip install -r requirements.txt -r requirements-monitoring.txt
+dvc pull data/raw/customer_churn_historical.csv.dvc
+dvc repro drift
+```
+
+La etapa usa Evidently 0.6.7. También se puede ejecutar el script directamente
+con `python -m monitoring.generate_drift_report`.
+Abrí `reports/drift/drift_report.html` en el navegador para explorar las
+distribuciones y `reports/drift/drift_summary.json` para consultar la decisión,
+la medida y el umbral por variable. El JSON presenta las métricas de Evidently
+redondeadas a seis decimales y conserva sus decisiones originales.
+Los dos reportes se versionan con DVC.
+El script y sus dependencias quedan en Git. La imagen de inferencia instala
+solo `requirements-api.txt`.
+
+### Cómo armé el lote
+
+Es un **lote de producción simulado con fines académicos**. Tomé 2.000 filas del
+histórico como referencia, sin reemplazo, con semilla 42. De las filas restantes
+seleccioné otras 2.000, también sin reemplazo, con semilla 43 y un peso de
+muestreo de 4 para contratos mensuales frente a 1 para los demás contratos.
+Además sumé 15 unidades a `MonthlyCharges` del lote simulado, como si hubiera
+subido la tarifa mensual. Los otros valores de cada fila se conservan,
+incluidos los nulos de `TotalCharges`. Comparé las 19 variables de la API,
+excluyendo `customerID` y `Churn`. Los reportes muestran resultados agregados.
+
+### Resultado e interpretación
+
+| Variable con drift | Cambio observado en la simulación | Evidencia de Evidently |
+|---|---|---|
+| `Contract` | Los contratos mensuales subieron de 53,3 % a 77,4 %. | Distancia Jensen-Shannon de 0,181, con umbral de 0,10. |
+| `MonthlyCharges` | El cargo mensual promedio pasó de 68,42 a 82,58. | Distancia Wasserstein normalizada de 0,572, con umbral de 0,10. |
+
+Evidently marcó 2 de 19 variables (10,5 %). Su indicador global quedó sin drift
+porque el umbral del conjunto es 50 %. Los cambios en el tipo de contrato y
+los cargos pueden cambiar la distribución de los puntajes del modelo. Si
+apareciera este patrón en datos operativos, primero investigaría si hubo un
+cambio de tarifas o en la mezcla de contratos. Cuando haya etiquetas, mediría
+recall, ROC-AUC y calibración, también por tipo de contrato, antes de decidir
+si conviene recalibrar o reentrenar.
+
+Los dos lotes salen del mismo histórico sintético. El incremento de tarifa
+es uniforme y el ejercicio no representa una población ni un período real
+de producción. El drift evidencia un cambio de distribuciones. Para establecer
+si bajó el desempeño hacen falta nuevos datos con resultados de abandono.

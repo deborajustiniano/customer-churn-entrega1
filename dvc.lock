@@ -44,3 +44,27 @@ stages:
       hash: md5
       md5: 6fbd462d3d81f539dbf421407024a4b0
       size: 192
+  drift:
+    cmd: python -m monitoring.generate_drift_report
+    deps:
+    - path: data/raw/customer_churn_historical.csv
+      hash: md5
+      md5: 178571792c566f067e3d16b5fb913026
+      size: 982638
+    - path: monitoring/generate_drift_report.py
+      hash: md5
+      md5: 5a90661f2435db5d85a1e37480f4047e
+      size: 4480
+    - path: requirements-monitoring.txt
+      hash: md5
+      md5: 8c89a82675ba37d647063ab45282498c
+      size: 17
+    outs:
+    - path: reports/drift/drift_report.html
+      hash: md5
+      md5: 9d62a06c84fd7d49bb8769fb3861a49e
+      size: 3200135
+    - path: reports/drift/drift_summary.json
+      hash: md5
+      md5: 03c5687b0b37491a2f25554b0bb2a43d
+      size: 3868

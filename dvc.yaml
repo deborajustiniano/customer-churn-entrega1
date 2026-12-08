@@ -18,3 +18,13 @@ stages:
       - reports/confusion_matrices.csv
     metrics:
       - reports/model_comparison.csv
+
+  drift:
+    cmd: python -m monitoring.generate_drift_report
+    deps:
+      - data/raw/customer_churn_historical.csv
+      - monitoring/generate_drift_report.py
+      - requirements-monitoring.txt
+    outs:
+      - reports/drift/drift_report.html
+      - reports/drift/drift_summary.json
