@@ -174,7 +174,7 @@ Cada ejecución guarda el nombre y los parámetros del modelo, las cinco métric
 y el pipeline completo como artefacto `pipeline`. El pipeline ganador se registra
 en el Model Registry de DagsHub con el nombre `customer-churn`. Cada entrenamiento
 completo crea tres ejecuciones y una nueva versión del modelo seleccionado.
-El archivo `models/churn_pipeline.joblib` sigue siendo la copia para la futura API.
+La API usa la copia de `models/churn_pipeline.joblib`.
 
 El entrenamiento guarda `models/churn_pipeline.metadata.json` junto al
 `joblib`. Incluye `model_name` y `model_version` del Registry, `run_id`,
@@ -191,9 +191,8 @@ Cada pipeline incluye una `signature`, inferida con las 19 columnas originales
 del conjunto de prueba y sus predicciones. Describe los nombres y tipos de las
 entradas y el tipo de salida: una clase `0` (sin abandono) o `1` (con abandono)
 por cliente. El `input_example` contiene tres filas reales de prueba, sin
-`customerID` ni `Churn`, antes del preprocesamiento. La futura API deberá enviar
-esas mismas columnas al pipeline; el contrato de MLflow no reemplaza la validación
-de categorías y rangos que se agregará en esa etapa.
+`customerID` ni `Churn`, antes del preprocesamiento. La API envía esas mismas
+columnas al pipeline y valida las categorías y rangos con Pydantic.
 
 ### Configurar DagsHub
 
@@ -243,23 +242,25 @@ son los previstos y el pipeline los imputa. La causa probable está en la combin
 NumPy/Accelerate del entorno, aunque no se confirmó el origen exacto. Por eso
 no cambié el modelo, el preprocesamiento ni oculté las advertencias.
 
-## Segundo parcial: API de inferencia y pruebas
+## API de inferencia y pruebas
 
-La API usa el pipeline completo de `models/churn_pipeline.joblib` y lo carga
-una sola vez al iniciar. No entrena ni se conecta con DagsHub. Si el archivo
-falta o no se puede cargar, el inicio falla con un mensaje que explica el problema.
+Al iniciar, la API carga una sola vez `models/churn_pipeline.joblib` y
+`models/churn_pipeline.metadata.json`. Comprueba el SHA-256 antes de cargar el
+pipeline. Si falta un archivo, la metadata es inválida o el hash difiere, el
+servicio falla al iniciar. La inferencia funciona localmente con esos dos archivos.
 
 Con el entorno virtual activado, ejecutar desde la raíz del proyecto:
 
 ```bash
 pip install -r requirements.txt
-# Si todavía no está el modelo, recuperarlo con el acceso DVC configurado:
+# Recuperar el modelo y su metadata con el acceso DVC configurado.
 dvc pull
-uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
 La documentación interactiva está en `http://127.0.0.1:8000/docs`.
-`GET /health` devuelve HTTP 200 con `{"status":"ok","model_loaded":true}`.
+`GET /health` devuelve HTTP 200 con `status: "ok"`, `model_loaded: true`,
+`model_name` y `model_version` del modelo cargado.
 
 `POST /predict` recibe un solo cliente con estas 19 variables:
 
@@ -287,9 +288,26 @@ La documentación interactiva está en `http://127.0.0.1:8000/docs`.
 }
 ```
 
-Se puede pegar el JSON en `/docs`, usando “Try it out”. La respuesta contiene
-`prediction` (`Yes` o `No`) y `probability`, la probabilidad de abandono (`Yes`)
-entre 0 y 1, incluso cuando la clase predicha es `No`.
+Se puede pegar el JSON en `/docs`, usando “Try it out”. La respuesta incluye
+`prediction` (`Yes` o `No`), `probability` (probabilidad de abandono entre 0 y 1),
+`risk_level`, `model_version` y `request_id`. La probabilidad siempre se refiere
+a abandono, incluso cuando la clase predicha es `No`.
+
+Usé `LOW` para probabilidades menores a 0,30, `MEDIUM` desde 0,30 hasta antes
+de 0,60 y `HIGH` desde 0,60. Son cortes simples para separar riesgo bajo, casos
+que merecen revisión y casos que conviene priorizar para retención. La clase
+`Yes` o `No` sigue saliendo del clasificador original.
+
+La API genera un UUID por solicitud. El `request_id` de la predicción coincide
+con el header `X-Request-ID` y con el log. El header también aparece en las
+respuestas de error.
+
+El servicio registra eventos de una línea con el modelo y la versión al
+arrancar. Por solicitud, registra método, endpoint, identificador, estado HTTP,
+latencia en milisegundos y versión. Para una predicción correcta registra la
+clase y el nivel de riesgo. El cuerpo del cliente queda fuera de los logs. En
+local se ven en la terminal y con Compose se pueden seguir desde otra terminal
+con `docker compose logs -f api`.
 
 Pydantic valida la entrada y la salida con modelos separados. Todos los campos
 son obligatorios, aunque `TotalCharges` puede ser `null`: se convierte en `NaN`
@@ -306,12 +324,13 @@ Para ejecutar las pruebas:
 python -m pytest -q
 ```
 
-Las pruebas usan `TestClient` y el modelo real descargado; no necesitan variables
+Las pruebas usan `TestClient`, el modelo real descargado y su metadata. Funcionan sin variables
 MLflow, credenciales ni conexión de red. Cubren el contrato de datos, fit y
 transform del preprocesador con datos pequeños, carga del modelo, `/predict`,
 entradas inválidas, inferencia de extremo a extremo (también con `TotalCharges`
-nulo), `/health` y `/docs`. Si el modelo todavía no está, hay que recuperarlo
-antes con DVC. Las advertencias numéricas del entorno descritas arriba también
+nulo), `/health`, `/docs`, validación del hash, cortes de riesgo, identificadores
+y logs. Si faltan los artefactos, hay que recuperarlos antes con DVC.
+Las advertencias numéricas del entorno descritas arriba también
 pueden aparecer al predecir.
 
 Referencias: [inicio de la aplicación con lifespan](https://fastapi.tiangolo.com/advanced/events/)
@@ -319,7 +338,7 @@ y [validación estricta con Pydantic](https://docs.pydantic.dev/latest/concepts/
 
 ## Ejecutar la API con Docker Compose
 
-Se necesita Docker con Docker Compose disponible y el modelo local **antes de
+Se necesita Docker con Docker Compose disponible y el modelo con su metadata **antes de
 construir la imagen**. Desde la raíz del proyecto, con el entorno virtual activo
 y el acceso DVC configurado, ejecutar:
 
@@ -329,13 +348,14 @@ docker compose up --build -d
 docker compose ps
 ```
 
-El primer comando recupera `models/churn_pipeline.joblib`; sin ese archivo falla
-la construcción. Las credenciales se usan solamente en la computadora para DVC:
+El primer comando recupera `models/churn_pipeline.joblib` y
+`models/churn_pipeline.metadata.json`. La construcción requiere ambos archivos.
+Las credenciales se usan solamente en la computadora para DVC y
 no se pasan al contenedor. No es necesario cargar las variables de MLflow para
 ejecutar la API. Si hay otra API local en el puerto 8000, detenerla antes.
 
 Compose levanta un único servicio `api`, basado en `python:3.9-slim`. Instala
-`requirements-api.txt` y copia únicamente el código de la API y el pipeline local.
+`requirements-api.txt` y copia el código de la API, el pipeline local y su metadata.
 `.dockerignore` limita el contexto para excluir `.env`, `.dvc`, `.git`, datos,
 cachés y entornos virtuales. No se ejecuta entrenamiento dentro del contenedor.
 
@@ -355,7 +375,7 @@ Para consultar el estado:
 curl http://localhost:8000/health
 ```
 
-Debe responder `{"status":"ok","model_loaded":true}`. Abrir
+Debe responder con el estado, el nombre y la versión del modelo. Abrir
 `http://localhost:8000/docs` y usar el ejemplo de cliente de la sección anterior
 para probar `POST /predict` desde Swagger UI.
 
