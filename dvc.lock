@@ -34,8 +34,8 @@ stages:
       size: 9799
     - path: models/churn_pipeline.metadata.json
       hash: md5
-      md5: c68cea6f32c045f4ced574b244e837a1
-      size: 482
+      md5: 00d5f663a0dcbf71f65be7e9c58d0026
+      size: 483
     - path: reports/confusion_matrices.csv
       hash: md5
       md5: cf2e21b1d80943bab79ebf93973f8794
